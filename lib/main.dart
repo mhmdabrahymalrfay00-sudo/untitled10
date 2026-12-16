@@ -729,7 +729,6 @@ class _MatchesAndResultsViewState extends State<MatchesAndResultsView> {
                   borderRadius: BorderRadius.circular(10),
                 ),
               ),
-              // رأس النتيجة
               Container(
                 padding: const EdgeInsets.all(16),
                 color: const Color(0xFF1B5E20),
@@ -1446,13 +1445,21 @@ class AdminDashboardView extends StatelessWidget {
   void _showAddPlayerDialog(BuildContext context) {
     if (matches.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('قم بإضافة مباراة أولاً لإضافة تشكيلتها!'), backgroundColor: Colors.red),
+        const SnackBar(
+          content: Text('قم بإضافة مباراة أولاً لإضافة تشكيلتها!'),
+          backgroundColor: Colors.red,
+        ),
       );
       return;
     }
 
-    MatchItem selectedMatch = matches.first;
-    String selectedTeam = selectedMatch.homeTeam;
+    String selectedMatchId = matches.first.id;
+    MatchItem currentMatch = matches.firstWhere(
+      (m) => m.id == selectedMatchId,
+      orElse: () => matches.first,
+    );
+    String selectedTeam = currentMatch.homeTeam;
+
     final nameCtrl = TextEditingController();
     final posCtrl = TextEditingController(text: 'مهاجم');
     final photoCtrl = TextEditingController();
@@ -1461,60 +1468,112 @@ class AdminDashboardView extends StatelessWidget {
     showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (context, setState) => AlertDialog(
-          title: const Text('إضافة لاعب للتشكيلة وتقييمه'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                DropdownButtonFormField<MatchItem>(
-                  initialValue: selectedMatch,
-                  decoration: const InputDecoration(labelText: 'اختر المباراة'),
-                  items: matches.map((m) => DropdownMenuItem(value: m, child: Text('${m.homeTeam} ضد ${m.awayTeam}'))).toList(),
-                  onChanged: (val) {
-                    setState(() {
-                      selectedMatch = val!;
-                      selectedTeam = val.homeTeam;
-                    });
-                  },
-                ),
-                DropdownButtonFormField<String>(
-                  initialValue: selectedTeam,
-                  decoration: const InputDecoration(labelText: 'اختر الفريق'),
-                  items: [
-                    DropdownMenuItem(value: selectedMatch.homeTeam, child: Text(selectedMatch.homeTeam)),
-                    DropdownMenuItem(value: selectedMatch.awayTeam, child: Text(selectedMatch.awayTeam)),
-                  ],
-                  onChanged: (val) => setState(() => selectedTeam = val!),
-                ),
-                TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'اسم اللاعب')),
-                TextField(controller: posCtrl, decoration: const InputDecoration(labelText: 'المركز (حارس/مدافع/وسط/مهاجم)')),
-                TextField(controller: photoCtrl, decoration: const InputDecoration(labelText: 'رابط صورة اللاعب (اختياري URL)')),
-                TextField(controller: ratingCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'تقييم اللاعب من 10 (مثل 8.7)')),
-              ],
+        builder: (context, setState) {
+          final activeMatch = matches.firstWhere(
+            (m) => m.id == selectedMatchId,
+            orElse: () => matches.first,
+          );
+
+          final teamList = {activeMatch.homeTeam, activeMatch.awayTeam}.toList();
+          if (!teamList.contains(selectedTeam)) {
+            selectedTeam = teamList.first;
+          }
+
+          return AlertDialog(
+            title: const Text('إضافة لاعب للتشكيلة وتقييمه'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  DropdownButtonFormField<String>(
+                    initialValue: selectedMatchId,
+                    decoration: const InputDecoration(labelText: 'اختر المباراة'),
+                    items: matches.map((m) {
+                      return DropdownMenuItem<String>(
+                        value: m.id,
+                        child: Text('${m.homeTeam} ضد ${m.awayTeam}'),
+                      );
+                    }).toList(),
+                    onChanged: (val) {
+                      if (val != null) {
+                        setState(() {
+                          selectedMatchId = val;
+                          final match = matches.firstWhere((m) => m.id == val);
+                          selectedTeam = match.homeTeam;
+                        });
+                      }
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String>(
+                    key: ValueKey('team_dropdown_$selectedMatchId'),
+                    initialValue: selectedTeam,
+                    decoration: const InputDecoration(labelText: 'اختر الفريق'),
+                    items: teamList.map((tName) {
+                      return DropdownMenuItem<String>(
+                        value: tName,
+                        child: Text(tName),
+                      );
+                    }).toList(),
+                    onChanged: (val) {
+                      if (val != null) {
+                        setState(() {
+                          selectedTeam = val;
+                        });
+                      }
+                    },
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: nameCtrl,
+                    decoration: const InputDecoration(labelText: 'اسم اللاعب'),
+                  ),
+                  TextField(
+                    controller: posCtrl,
+                    decoration: const InputDecoration(labelText: 'المركز (حارس/مدافع/وسط/مهاجم)'),
+                  ),
+                  TextField(
+                    controller: photoCtrl,
+                    decoration: const InputDecoration(labelText: 'رابط صورة اللاعب (اختياري URL)'),
+                  ),
+                  TextField(
+                    controller: ratingCtrl,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(labelText: 'تقييم اللاعب من 10 (مثل 8.7)'),
+                  ),
+                ],
+              ),
             ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
-            ElevatedButton(
-              onPressed: () {
-                if (nameCtrl.text.isNotEmpty) {
-                  onAddPlayer(PlayerItem(
-                    id: DateTime.now().millisecondsSinceEpoch.toString(),
-                    matchId: selectedMatch.id,
-                    teamName: selectedTeam,
-                    playerName: nameCtrl.text,
-                    position: posCtrl.text,
-                    photoUrl: photoCtrl.text.isEmpty ? null : photoCtrl.text,
-                    rating: double.tryParse(ratingCtrl.text) ?? 7.5,
-                  ));
-                  Navigator.pop(ctx);
-                }
-              },
-              child: const Text('حفظ اللاعب'),
-            ),
-          ],
-        ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('إلغاء'),
+              ),
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF1B5E20)),
+                onPressed: () {
+                  if (nameCtrl.text.isNotEmpty) {
+                    onAddPlayer(PlayerItem(
+                      id: DateTime.now().millisecondsSinceEpoch.toString(),
+                      matchId: selectedMatchId,
+                      teamName: selectedTeam,
+                      playerName: nameCtrl.text.trim(),
+                      position: posCtrl.text.trim(),
+                      photoUrl: photoCtrl.text.trim().isEmpty ? null : photoCtrl.text.trim(),
+                      rating: double.tryParse(ratingCtrl.text.trim()) ?? 7.5,
+                    ));
+                    Navigator.pop(ctx);
+                  } else {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('يرجى إدخال اسم اللاعب!')),
+                    );
+                  }
+                },
+                child: const Text('حفظ اللاعب', style: TextStyle(color: Colors.white)),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
