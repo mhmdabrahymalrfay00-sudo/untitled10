@@ -154,6 +154,50 @@ class MatchItem {
   }
 }
 
+class PlayerItem {
+  final String id;
+  final String matchId;
+  final String teamName;
+  final String playerName;
+  final String position;
+  final String? photoUrl;
+  final double rating;
+
+  PlayerItem({
+    required this.id,
+    required this.matchId,
+    required this.teamName,
+    required this.playerName,
+    required this.position,
+    this.photoUrl,
+    required this.rating,
+  });
+
+  factory PlayerItem.fromMap(Map<String, dynamic> map) {
+    return PlayerItem(
+      id: map['id'] ?? '',
+      matchId: map['matchId'] ?? '',
+      teamName: map['teamName'] ?? '',
+      playerName: map['playerName'] ?? '',
+      position: map['position'] ?? 'لاعب',
+      photoUrl: map['photoUrl'],
+      rating: (map['rating'] as num?)?.toDouble() ?? 7.0,
+    );
+  }
+
+  Map<String, dynamic> toMap() {
+    return {
+      'id': id,
+      'matchId': matchId,
+      'teamName': teamName,
+      'playerName': playerName,
+      'position': position,
+      'photoUrl': photoUrl,
+      'rating': rating,
+    };
+  }
+}
+
 class NewsItem {
   final String id;
   final String title;
@@ -279,13 +323,14 @@ class MainScreen extends StatefulWidget {
 class _MainScreenState extends State<MainScreen> {
   int _currentIndex = 0;
   bool _isLoading = true;
-  bool _isAdminUnlocked = false; // حماية لوحة الإدارة برمز سرّي
+  bool _isAdminUnlocked = false;
   static const String _adminPasscode = "716121932";
   Timer? _autoStartTimer;
 
   List<League> _leagues = [];
   List<Team> _teams = [];
   List<MatchItem> _matches = [];
+  List<PlayerItem> _players = [];
   List<NewsItem> _news = [];
   List<StandingItem> _standings = [];
   List<TopScorerItem> _topScorers = [];
@@ -358,7 +403,6 @@ class _MainScreenState extends State<MainScreen> {
     }
   }
 
-  // نافذة المطالبة بالرمز السرّي للوحة الإدارة
   void _showAdminPasswordDialog() {
     final passwordController = TextEditingController();
     showDialog(
@@ -442,6 +486,7 @@ class _MainScreenState extends State<MainScreen> {
     final leaguesMap = await DatabaseHelper.instance.getLeagues();
     final teamsMap = await DatabaseHelper.instance.getTeams();
     final matchesMap = await DatabaseHelper.instance.getMatches();
+    final playersMap = await DatabaseHelper.instance.getPlayers();
     final newsMap = await DatabaseHelper.instance.getNews();
     final standingsMap = await DatabaseHelper.instance.getStandings();
     final scorersMap = await DatabaseHelper.instance.getTopScorers();
@@ -451,6 +496,7 @@ class _MainScreenState extends State<MainScreen> {
         _leagues = leaguesMap.map((map) => League.fromMap(map)).toList();
         _teams = teamsMap.map((map) => Team.fromMap(map)).toList();
         _matches = matchesMap.map((map) => MatchItem.fromMap(map)).toList();
+        _players = playersMap.map((map) => PlayerItem.fromMap(map)).toList();
         _news = newsMap.map((map) => NewsItem.fromMap(map)).toList();
         _standings = standingsMap.map((map) => StandingItem.fromMap(map)).toList();
         _topScorers = scorersMap.map((map) => TopScorerItem.fromMap(map)).toList();
@@ -488,6 +534,16 @@ class _MainScreenState extends State<MainScreen> {
 
   Future<void> _deleteMatch(String matchId) async {
     await DatabaseHelper.instance.deleteMatch(matchId);
+    await _loadAllDataFromDatabase();
+  }
+
+  Future<void> _addPlayer(PlayerItem player) async {
+    await DatabaseHelper.instance.insertPlayer(player.toMap());
+    await _loadAllDataFromDatabase();
+  }
+
+  Future<void> _deletePlayer(String playerId) async {
+    await DatabaseHelper.instance.deletePlayer(playerId);
     await _loadAllDataFromDatabase();
   }
 
@@ -547,7 +603,7 @@ class _MainScreenState extends State<MainScreen> {
     }
 
     final List<Widget> screens = [
-      MatchesAndResultsView(leagues: _leagues, matches: _matches),
+      MatchesAndResultsView(leagues: _leagues, matches: _matches, players: _players),
       StandingsView(leagues: _leagues, standings: _standings),
       TopScorersView(leagues: _leagues, topScorers: _topScorers),
       NewsView(newsList: _news),
@@ -558,12 +614,15 @@ class _MainScreenState extends State<MainScreen> {
         newsList: _news,
         standings: _standings,
         topScorers: _topScorers,
+        players: _players,
         onAddLeague: _addLeague,
         onDeleteLeague: _deleteLeague,
         onAddTeam: _addTeam,
         onDeleteTeam: _deleteTeam,
         onAddMatch: _addMatch,
         onDeleteMatch: _deleteMatch,
+        onAddPlayer: _addPlayer,
+        onDeletePlayer: _deletePlayer,
         onUpdateScore: _updateScore,
         onAddNews: _addNews,
         onAddStanding: _addStanding,
@@ -619,13 +678,19 @@ class _MainScreenState extends State<MainScreen> {
 }
 
 // -------------------------------------------------------------
-// 1. عرض المباريات والنتائج (Matches & Results)
+// 1. عرض المباريات والنتائج (مع فتح التشكيلة والتقييمات عند الضغط)
 // -------------------------------------------------------------
 class MatchesAndResultsView extends StatefulWidget {
   final List<League> leagues;
   final List<MatchItem> matches;
+  final List<PlayerItem> players;
 
-  const MatchesAndResultsView({super.key, required this.leagues, required this.matches});
+  const MatchesAndResultsView({
+    super.key,
+    required this.leagues,
+    required this.matches,
+    required this.players,
+  });
 
   @override
   State<MatchesAndResultsView> createState() => _MatchesAndResultsViewState();
@@ -634,6 +699,116 @@ class MatchesAndResultsView extends StatefulWidget {
 class _MatchesAndResultsViewState extends State<MatchesAndResultsView> {
   String _selectedFilter = 'الكل';
   final List<String> _filters = ['الكل', 'مباشر', 'نتائج انتهت', 'لم تبدأ بعد'];
+
+  void _openMatchDetails(BuildContext context, MatchItem match) {
+    final matchPlayers = widget.players.where((p) => p.matchId == match.id).toList();
+    final homePlayers = matchPlayers.where((p) => p.teamName == match.homeTeam).toList();
+    final awayPlayers = matchPlayers.where((p) => p.teamName == match.awayTeam).toList();
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => DraggableScrollableSheet(
+        initialChildSize: 0.85,
+        maxChildSize: 0.95,
+        minChildSize: 0.5,
+        expand: false,
+        builder: (context, scrollController) => Directionality(
+          textDirection: TextDirection.rtl,
+          child: Column(
+            children: [
+              Container(
+                margin: const EdgeInsets.symmetric(vertical: 8),
+                width: 40,
+                height: 5,
+                decoration: BoxDecoration(
+                  color: Colors.grey.shade300,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
+              // رأس النتيجة
+              Container(
+                padding: const EdgeInsets.all(16),
+                color: const Color(0xFF1B5E20),
+                child: Column(
+                  children: [
+                    Text(
+                      '${match.homeTeam}  ${match.homeScore} - ${match.awayScore}  ${match.awayTeam}',
+                      style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.bold),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'الحالة: ${match.status == MatchStatus.live ? "🔴 مباشر" : match.timeOrStatus} | القناة: ${match.channel}',
+                      style: const TextStyle(color: Colors.white70, fontSize: 12),
+                    ),
+                  ],
+                ),
+              ),
+              const Padding(
+                padding: EdgeInsets.all(12.0),
+                child: Text('👕 تشكيلة الفريقين وتقييمات اللاعبين ⭐', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+              ),
+              Expanded(
+                child: matchPlayers.isEmpty
+                    ? const Center(child: Text('لم يتم إدخال تشكيلة أو تقييمات لهذه المباراة بعد.'))
+                    : ListView(
+                        controller: scrollController,
+                        padding: const EdgeInsets.all(12),
+                        children: [
+                          if (homePlayers.isNotEmpty) ...[
+                            Text('تشكيلة ${match.homeTeam}:', style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF1B5E20))),
+                            const SizedBox(height: 8),
+                            ...homePlayers.map((p) => _buildPlayerTile(p)),
+                            const Divider(),
+                          ],
+                          if (awayPlayers.isNotEmpty) ...[
+                            Text('تشكيلة ${match.awayTeam}:', style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF1B5E20))),
+                            const SizedBox(height: 8),
+                            ...awayPlayers.map((p) => _buildPlayerTile(p)),
+                          ],
+                        ],
+                      ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPlayerTile(PlayerItem player) {
+    return Card(
+      margin: const EdgeInsets.only(bottom: 8),
+      child: ListTile(
+        leading: CircleAvatar(
+          backgroundColor: const Color(0xFFE0E0E0),
+          backgroundImage: (player.photoUrl != null && player.photoUrl!.isNotEmpty)
+              ? NetworkImage(player.photoUrl!)
+              : null,
+          child: (player.photoUrl == null || player.photoUrl!.isEmpty)
+              ? const Icon(Icons.person, color: Colors.grey)
+              : null,
+        ),
+        title: Text(player.playerName, style: const TextStyle(fontWeight: FontWeight.bold)),
+        subtitle: Text('المركز: ${player.position}'),
+        trailing: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+          decoration: BoxDecoration(
+            color: player.rating >= 8.0 ? Colors.green.shade100 : Colors.amber.shade100,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: player.rating >= 8.0 ? Colors.green : Colors.amber),
+          ),
+          child: Text(
+            '⭐ ${player.rating}',
+            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+          ),
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -738,89 +913,83 @@ class _MatchesAndResultsViewState extends State<MatchesAndResultsView> {
                               separatorBuilder: (context, index) => const Divider(height: 1),
                               itemBuilder: (context, mIndex) {
                                 final match = leagueMatches[mIndex];
-                                return Container(
-                                  padding: const EdgeInsets.all(12),
-                                  child: Column(
-                                    children: [
-                                      Row(
-                                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                        children: [
-                                          Expanded(
-                                            child: Text(
-                                              match.homeTeam,
-                                              textAlign: TextAlign.end,
-                                              style: const TextStyle(fontWeight: FontWeight.bold),
-                                            ),
-                                          ),
-                                          Container(
-                                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                                            margin: const EdgeInsets.symmetric(horizontal: 8),
-                                            decoration: BoxDecoration(
-                                              color: match.status == MatchStatus.live
-                                                  ? Colors.red.shade50
-                                                  : (match.status == MatchStatus.finished ? Colors.green.shade50 : Colors.grey.shade100),
-                                              borderRadius: BorderRadius.circular(20),
-                                              border: Border.all(
-                                                color: match.status == MatchStatus.live
-                                                    ? Colors.red
-                                                    : (match.status == MatchStatus.finished ? Colors.green : Colors.grey.shade300),
+                                return InkWell(
+                                  onTap: () => _openMatchDetails(context, match),
+                                  child: Container(
+                                    padding: const EdgeInsets.all(12),
+                                    child: Column(
+                                      children: [
+                                        Row(
+                                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                          children: [
+                                            Expanded(
+                                              child: Text(
+                                                match.homeTeam,
+                                                textAlign: TextAlign.end,
+                                                style: const TextStyle(fontWeight: FontWeight.bold),
                                               ),
                                             ),
-                                            child: Column(
-                                              children: [
-                                                Text(
-                                                  '${match.homeScore} - ${match.awayScore}',
-                                                  style: TextStyle(
-                                                    fontWeight: FontWeight.bold,
-                                                    fontSize: 16,
-                                                    color: match.status == MatchStatus.live
-                                                        ? Colors.red
-                                                        : (match.status == MatchStatus.finished ? const Color(0xFF1B5E20) : Colors.black),
-                                                  ),
+                                            Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                                              margin: const EdgeInsets.symmetric(horizontal: 8),
+                                              decoration: BoxDecoration(
+                                                color: match.status == MatchStatus.live
+                                                    ? Colors.red.shade50
+                                                    : (match.status == MatchStatus.finished ? Colors.green.shade50 : Colors.grey.shade100),
+                                                borderRadius: BorderRadius.circular(20),
+                                                border: Border.all(
+                                                  color: match.status == MatchStatus.live
+                                                      ? Colors.red
+                                                      : (match.status == MatchStatus.finished ? Colors.green : Colors.grey.shade300),
                                                 ),
-                                                Row(
-                                                  mainAxisSize: MainAxisSize.min,
-                                                  children: [
-                                                    if (match.status == MatchStatus.live) ...[
-                                                      const Icon(Icons.circle, color: Colors.red, size: 8),
-                                                      const SizedBox(width: 4),
-                                                    ],
-                                                    Text(
-                                                      match.status == MatchStatus.live ? '🔴 ${match.timeOrStatus}' : match.timeOrStatus,
-                                                      style: TextStyle(
-                                                        fontSize: 11,
-                                                        color: match.status == MatchStatus.live ? Colors.red : Colors.grey,
-                                                        fontWeight: match.status == MatchStatus.live ? FontWeight.bold : FontWeight.normal,
-                                                      ),
+                                              ),
+                                              child: Column(
+                                                children: [
+                                                  Text(
+                                                    '${match.homeScore} - ${match.awayScore}',
+                                                    style: TextStyle(
+                                                      fontWeight: FontWeight.bold,
+                                                      fontSize: 16,
+                                                      color: match.status == MatchStatus.live
+                                                          ? Colors.red
+                                                          : (match.status == MatchStatus.finished ? const Color(0xFF1B5E20) : Colors.black),
                                                     ),
-                                                  ],
-                                                ),
-                                              ],
+                                                  ),
+                                                  Text(
+                                                    match.status == MatchStatus.live ? '🔴 ${match.timeOrStatus}' : match.timeOrStatus,
+                                                    style: TextStyle(
+                                                      fontSize: 11,
+                                                      color: match.status == MatchStatus.live ? Colors.red : Colors.grey,
+                                                      fontWeight: match.status == MatchStatus.live ? FontWeight.bold : FontWeight.normal,
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
                                             ),
-                                          ),
-                                          Expanded(
-                                            child: Text(
-                                              match.awayTeam,
-                                              textAlign: TextAlign.start,
-                                              style: const TextStyle(fontWeight: FontWeight.bold),
+                                            Expanded(
+                                              child: Text(
+                                                match.awayTeam,
+                                                textAlign: TextAlign.start,
+                                                style: const TextStyle(fontWeight: FontWeight.bold),
+                                              ),
                                             ),
-                                          ),
-                                        ],
-                                      ),
-                                      const SizedBox(height: 6),
-                                      Row(
-                                        mainAxisAlignment: MainAxisAlignment.center,
-                                        children: [
-                                          const Icon(Icons.tv, size: 12, color: Colors.grey),
-                                          const SizedBox(width: 4),
-                                          Text(match.channel, style: const TextStyle(fontSize: 11, color: Colors.grey)),
-                                          const SizedBox(width: 12),
-                                          const Icon(Icons.mic, size: 12, color: Colors.grey),
-                                          const SizedBox(width: 4),
-                                          Text(match.commentator, style: const TextStyle(fontSize: 11, color: Colors.grey)),
-                                        ],
-                                      )
-                                    ],
+                                          ],
+                                        ),
+                                        const SizedBox(height: 6),
+                                        Row(
+                                          mainAxisAlignment: MainAxisAlignment.center,
+                                          children: [
+                                            const Icon(Icons.tv, size: 12, color: Colors.grey),
+                                            const SizedBox(width: 4),
+                                            Text(match.channel, style: const TextStyle(fontSize: 11, color: Colors.grey)),
+                                            const SizedBox(width: 12),
+                                            const Icon(Icons.sports, size: 12, color: Color(0xFF1B5E20)),
+                                            const SizedBox(width: 4),
+                                            const Text('اضغط لعرض التشكيلة والتقييمات', style: TextStyle(fontSize: 11, color: Color(0xFF1B5E20), fontWeight: FontWeight.bold)),
+                                          ],
+                                        )
+                                      ],
+                                    ),
                                   ),
                                 );
                               },
@@ -1063,6 +1232,7 @@ class AdminDashboardView extends StatelessWidget {
   final List<NewsItem> newsList;
   final List<StandingItem> standings;
   final List<TopScorerItem> topScorers;
+  final List<PlayerItem> players;
 
   final Function(League) onAddLeague;
   final Function(String) onDeleteLeague;
@@ -1070,6 +1240,8 @@ class AdminDashboardView extends StatelessWidget {
   final Function(String) onDeleteTeam;
   final Function(MatchItem) onAddMatch;
   final Function(String) onDeleteMatch;
+  final Function(PlayerItem) onAddPlayer;
+  final Function(String) onDeletePlayer;
   final Function(String, String, String, MatchStatus) onUpdateScore;
   final Function(NewsItem) onAddNews;
   final Function(StandingItem) onAddStanding;
@@ -1087,12 +1259,15 @@ class AdminDashboardView extends StatelessWidget {
     required this.newsList,
     required this.standings,
     required this.topScorers,
+    required this.players,
     required this.onAddLeague,
     required this.onDeleteLeague,
     required this.onAddTeam,
     required this.onDeleteTeam,
     required this.onAddMatch,
     required this.onDeleteMatch,
+    required this.onAddPlayer,
+    required this.onDeletePlayer,
     required this.onUpdateScore,
     required this.onAddNews,
     required this.onAddStanding,
@@ -1157,7 +1332,7 @@ class AdminDashboardView extends StatelessWidget {
                 SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    'أهلاً بك! هذه اللوحة محمية برمز السر 716121932. يمكنك إضافة وتعديل وتحكم كامل بأي شيء في التطبيق.',
+                    'أهلاً بك! يمكنك إضافة التشكيلة، صور اللاعبين، والتقييمات لأي مباراة بمرونة.',
                     style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
                   ),
                 ),
@@ -1192,29 +1367,40 @@ class AdminDashboardView extends StatelessWidget {
           Card(
             child: ListTile(
               leading: const Icon(Icons.sports, color: Color(0xFF1B5E20)),
-              title: const Text('3. إضافة مباراة وتحديد الوقت', style: TextStyle(fontWeight: FontWeight.bold)),
+              title: const Text('3. إضافة مباراة جديدة', style: TextStyle(fontWeight: FontWeight.bold)),
               subtitle: Text('عدد المباريات: ${matches.length}'),
               trailing: const Icon(Icons.arrow_forward_ios, size: 16),
               onTap: () => _showAddMatchDialog(context),
             ),
           ),
 
-          // 4. إضافة ترتيب
+          // 4. إضافة لاعب بالتشكيلة
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.person_add_alt_1, color: Color(0xFF1B5E20)),
+              title: const Text('4. إضافة تشكيلة وتقييم وصورة لاعب ⭐', style: TextStyle(fontWeight: FontWeight.bold)),
+              subtitle: Text('عدد اللاعبين المضافين: ${players.length}'),
+              trailing: const Icon(Icons.arrow_forward_ios, size: 16),
+              onTap: () => _showAddPlayerDialog(context),
+            ),
+          ),
+
+          // 5. إضافة ترتيب
           Card(
             child: ListTile(
               leading: const Icon(Icons.leaderboard, color: Color(0xFF1B5E20)),
-              title: const Text('4. إضافة ترتيب فريق في الجدول', style: TextStyle(fontWeight: FontWeight.bold)),
-              subtitle: Text('عدد الصفوف بالجدول: ${standings.length}'),
+              title: const Text('5. إضافة ترتيب فريق في الجدول', style: TextStyle(fontWeight: FontWeight.bold)),
+              subtitle: Text('صفوف الترتيب: ${standings.length}'),
               trailing: const Icon(Icons.arrow_forward_ios, size: 16),
               onTap: () => _showAddStandingDialog(context),
             ),
           ),
 
-          // 5. إضافة هداف
+          // 6. إضافة هداف
           Card(
             child: ListTile(
               leading: const Icon(Icons.person_add, color: Color(0xFF1B5E20)),
-              title: const Text('5. إضافة هداف جديد', style: TextStyle(fontWeight: FontWeight.bold)),
+              title: const Text('6. إضافة هداف في القائمة', style: TextStyle(fontWeight: FontWeight.bold)),
               subtitle: Text('عدد الهدافين: ${topScorers.length}'),
               trailing: const Icon(Icons.arrow_forward_ios, size: 16),
               onTap: () => _showAddTopScorerDialog(context),
@@ -1253,6 +1439,82 @@ class AdminDashboardView extends StatelessWidget {
             );
           }),
         ],
+      ),
+    );
+  }
+
+  void _showAddPlayerDialog(BuildContext context) {
+    if (matches.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('قم بإضافة مباراة أولاً لإضافة تشكيلتها!'), backgroundColor: Colors.red),
+      );
+      return;
+    }
+
+    MatchItem selectedMatch = matches.first;
+    String selectedTeam = selectedMatch.homeTeam;
+    final nameCtrl = TextEditingController();
+    final posCtrl = TextEditingController(text: 'مهاجم');
+    final photoCtrl = TextEditingController();
+    final ratingCtrl = TextEditingController(text: '8.5');
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setState) => AlertDialog(
+          title: const Text('إضافة لاعب للتشكيلة وتقييمه'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                DropdownButtonFormField<MatchItem>(
+                  initialValue: selectedMatch,
+                  decoration: const InputDecoration(labelText: 'اختر المباراة'),
+                  items: matches.map((m) => DropdownMenuItem(value: m, child: Text('${m.homeTeam} ضد ${m.awayTeam}'))).toList(),
+                  onChanged: (val) {
+                    setState(() {
+                      selectedMatch = val!;
+                      selectedTeam = val.homeTeam;
+                    });
+                  },
+                ),
+                DropdownButtonFormField<String>(
+                  initialValue: selectedTeam,
+                  decoration: const InputDecoration(labelText: 'اختر الفريق'),
+                  items: [
+                    DropdownMenuItem(value: selectedMatch.homeTeam, child: Text(selectedMatch.homeTeam)),
+                    DropdownMenuItem(value: selectedMatch.awayTeam, child: Text(selectedMatch.awayTeam)),
+                  ],
+                  onChanged: (val) => setState(() => selectedTeam = val!),
+                ),
+                TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'اسم اللاعب')),
+                TextField(controller: posCtrl, decoration: const InputDecoration(labelText: 'المركز (حارس/مدافع/وسط/مهاجم)')),
+                TextField(controller: photoCtrl, decoration: const InputDecoration(labelText: 'رابط صورة اللاعب (اختياري URL)')),
+                TextField(controller: ratingCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'تقييم اللاعب من 10 (مثل 8.7)')),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+            ElevatedButton(
+              onPressed: () {
+                if (nameCtrl.text.isNotEmpty) {
+                  onAddPlayer(PlayerItem(
+                    id: DateTime.now().millisecondsSinceEpoch.toString(),
+                    matchId: selectedMatch.id,
+                    teamName: selectedTeam,
+                    playerName: nameCtrl.text,
+                    position: posCtrl.text,
+                    photoUrl: photoCtrl.text.isEmpty ? null : photoCtrl.text,
+                    rating: double.tryParse(ratingCtrl.text) ?? 7.5,
+                  ));
+                  Navigator.pop(ctx);
+                }
+              },
+              child: const Text('حفظ اللاعب'),
+            ),
+          ],
+        ),
       ),
     );
   }

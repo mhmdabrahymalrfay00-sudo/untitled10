@@ -9,7 +9,7 @@ class DatabaseHelper {
 
   Future<Database> get database async {
     if (_database != null) return _database!;
-    _database = await _initDB('yalla_shoot_v4.db');
+    _database = await _initDB('yalla_shoot_v5.db');
     return _database!;
   }
 
@@ -88,6 +88,18 @@ class DatabaseHelper {
         assists INTEGER NOT NULL
       )
     ''');
+
+    await db.execute('''
+      CREATE TABLE players (
+        id TEXT PRIMARY KEY,
+        matchId TEXT NOT NULL,
+        teamName TEXT NOT NULL,
+        playerName TEXT NOT NULL,
+        position TEXT NOT NULL,
+        photoUrl TEXT,
+        rating REAL NOT NULL
+      )
+    ''');
   }
 
   Future<void> clearAllData() async {
@@ -98,6 +110,7 @@ class DatabaseHelper {
     await db.delete('news');
     await db.delete('standings');
     await db.delete('top_scorers');
+    await db.delete('players');
   }
 
   // --- LEAGUES ---
@@ -199,5 +212,21 @@ class DatabaseHelper {
   Future<int> deleteTopScorer(String id) async {
     final db = await instance.database;
     return await db.delete('top_scorers', where: 'id = ?', whereArgs: [id]);
+  }
+
+  // --- PLAYERS (Lineups & Ratings) ---
+  Future<List<Map<String, dynamic>>> getPlayers() async {
+    final db = await instance.database;
+    return await db.query('players');
+  }
+
+  Future<int> insertPlayer(Map<String, dynamic> row) async {
+    final db = await instance.database;
+    return await db.insert('players', row, conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
+  Future<int> deletePlayer(String id) async {
+    final db = await instance.database;
+    return await db.delete('players', where: 'id = ?', whereArgs: [id]);
   }
 }
