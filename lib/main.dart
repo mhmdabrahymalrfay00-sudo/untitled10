@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'database_helper.dart';
 
 void main() {
@@ -779,15 +781,22 @@ class _MatchesAndResultsViewState extends State<MatchesAndResultsView> {
   }
 
   Widget _buildPlayerTile(PlayerItem player) {
+    ImageProvider? imageProvider;
+    if (player.photoUrl != null && player.photoUrl!.isNotEmpty) {
+      if (player.photoUrl!.startsWith('http://') || player.photoUrl!.startsWith('https://') || player.photoUrl!.startsWith('data:')) {
+        imageProvider = NetworkImage(player.photoUrl!);
+      } else {
+        imageProvider = FileImage(File(player.photoUrl!));
+      }
+    }
+
     return Card(
       margin: const EdgeInsets.only(bottom: 8),
       child: ListTile(
         leading: CircleAvatar(
           backgroundColor: const Color(0xFFE0E0E0),
-          backgroundImage: (player.photoUrl != null && player.photoUrl!.isNotEmpty)
-              ? NetworkImage(player.photoUrl!)
-              : null,
-          child: (player.photoUrl == null || player.photoUrl!.isEmpty)
+          backgroundImage: imageProvider,
+          child: imageProvider == null
               ? const Icon(Icons.person, color: Colors.grey)
               : null,
         ),
@@ -1331,7 +1340,7 @@ class AdminDashboardView extends StatelessWidget {
                 SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    'أهلاً بك! يمكنك إضافة التشكيلة، صور اللاعبين، والتقييمات لأي مباراة بمرونة.',
+                    'أهلاً بك! يمكنك اختيار صورة اللاعب مباشرة من المعرض 🖼️ عند إضافة التشكيلة.',
                     style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
                   ),
                 ),
@@ -1376,8 +1385,8 @@ class AdminDashboardView extends StatelessWidget {
           // 4. إضافة لاعب بالتشكيلة
           Card(
             child: ListTile(
-              leading: const Icon(Icons.person_add_alt_1, color: Color(0xFF1B5E20)),
-              title: const Text('4. إضافة تشكيلة وتقييم وصورة لاعب ⭐', style: TextStyle(fontWeight: FontWeight.bold)),
+              leading: const Icon(Icons.photo_library, color: Color(0xFF1B5E20)),
+              title: const Text('4. إضافة لاعب وصورته من المعرض 🖼️⭐', style: TextStyle(fontWeight: FontWeight.bold)),
               subtitle: Text('عدد اللاعبين المضافين: ${players.length}'),
               trailing: const Icon(Icons.arrow_forward_ios, size: 16),
               onTap: () => _showAddPlayerDialog(context),
@@ -1459,6 +1468,7 @@ class AdminDashboardView extends StatelessWidget {
       orElse: () => matches.first,
     );
     String selectedTeam = currentMatch.homeTeam;
+    String? selectedPhotoPath;
 
     final nameCtrl = TextEditingController();
     final posCtrl = TextEditingController(text: 'مهاجم');
@@ -1479,12 +1489,51 @@ class AdminDashboardView extends StatelessWidget {
             selectedTeam = teamList.first;
           }
 
+          ImageProvider? avatarImage;
+          if (selectedPhotoPath != null && selectedPhotoPath!.isNotEmpty) {
+            if (selectedPhotoPath!.startsWith('http')) {
+              avatarImage = NetworkImage(selectedPhotoPath!);
+            } else {
+              avatarImage = FileImage(File(selectedPhotoPath!));
+            }
+          }
+
           return AlertDialog(
             title: const Text('إضافة لاعب للتشكيلة وتقييمه'),
             content: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  GestureDetector(
+                    onTap: () async {
+                      final picker = ImagePicker();
+                      final XFile? image = await picker.pickImage(source: ImageSource.gallery);
+                      if (image != null) {
+                        setState(() {
+                          selectedPhotoPath = image.path;
+                          photoCtrl.text = image.path;
+                        });
+                      }
+                    },
+                    child: Column(
+                      children: [
+                        CircleAvatar(
+                          radius: 36,
+                          backgroundColor: const Color(0xFFC8E6C9),
+                          backgroundImage: avatarImage,
+                          child: avatarImage == null
+                              ? const Icon(Icons.add_a_photo, size: 30, color: Color(0xFF1B5E20))
+                              : null,
+                        ),
+                        const SizedBox(height: 6),
+                        const Text(
+                          'اضغط لاختيار صورة للاعب من المعرض 🖼️ (اختياري)',
+                          style: TextStyle(fontSize: 11, color: Color(0xFF1B5E20), fontWeight: FontWeight.bold),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
                   DropdownButtonFormField<String>(
                     initialValue: selectedMatchId,
                     decoration: const InputDecoration(labelText: 'اختر المباراة'),
@@ -1534,7 +1583,12 @@ class AdminDashboardView extends StatelessWidget {
                   ),
                   TextField(
                     controller: photoCtrl,
-                    decoration: const InputDecoration(labelText: 'رابط صورة اللاعب (اختياري URL)'),
+                    decoration: const InputDecoration(labelText: 'أو أدخل رابط صورة (URL) اختياري'),
+                    onChanged: (val) {
+                      setState(() {
+                        selectedPhotoPath = val.trim();
+                      });
+                    },
                   ),
                   TextField(
                     controller: ratingCtrl,
@@ -1553,13 +1607,14 @@ class AdminDashboardView extends StatelessWidget {
                 style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF1B5E20)),
                 onPressed: () {
                   if (nameCtrl.text.isNotEmpty) {
+                    final finalPhoto = selectedPhotoPath ?? photoCtrl.text.trim();
                     onAddPlayer(PlayerItem(
                       id: DateTime.now().millisecondsSinceEpoch.toString(),
                       matchId: selectedMatchId,
                       teamName: selectedTeam,
                       playerName: nameCtrl.text.trim(),
                       position: posCtrl.text.trim(),
-                      photoUrl: photoCtrl.text.trim().isEmpty ? null : photoCtrl.text.trim(),
+                      photoUrl: finalPhoto.isEmpty ? null : finalPhoto,
                       rating: double.tryParse(ratingCtrl.text.trim()) ?? 7.5,
                     ));
                     Navigator.pop(ctx);
